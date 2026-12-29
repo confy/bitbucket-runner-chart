@@ -1,0 +1,73 @@
+# A bit of everything: a shared volume, a GPU pool, a sidecar, a registry mirror and a PodDisruptionBudget.
+bitbucket:
+  workspace: my-workspace
+  credentials:
+    secretName: atlassian-api-token
+    keys:
+      ATLASSIAN_EMAIL: email
+      ATLASSIAN_API_TOKEN: token
+
+pools:
+  docker:
+    replicas: 3
+    labels: [self.hosted, linux, my.pool]
+  gpu:
+    replicas: 1
+    labels: [self.hosted, linux, gpu]
+    dind:
+      container:
+        resources:
+          limits: {nvidia.com/gpu: 1}
+      storage:
+        ephemeral:
+          volumeClaimTemplate:
+            spec:
+              accessModes: [ReadWriteOnce]
+              resources: {requests: {storage: 200Gi}}
+    pod:
+      spec:
+        nodeSelector: {gpu: "true"}
+
+shared:
+  container:
+    volumeMounts:
+      - {name: cache, mountPath: /mnt/cache}
+
+dind:
+  setup: mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+  dockerdArgs: ["--registry-mirror=https://mirror.gcr.io"]
+
+pod:
+  annotations: {cluster-autoscaler.kubernetes.io/safe-to-evict: "false"}
+  spec:
+    priorityClassName: ci
+    imagePullSecrets: [{name: registry}]
+    tolerations:
+      - {key: ci, operator: Exists}
+    volumes:
+      - name: cache
+        persistentVolumeClaim: {claimName: ci-cache}
+    containers:
+      - name: metrics
+        image: registry.example.com/metrics:1.0
+
+statefulSet:
+  spec:
+    updateStrategy: {type: RollingUpdate}
+
+registration:
+  pod:
+    spec:
+      nodeSelector: {kubernetes.io/arch: amd64}
+
+extraManifests:
+  - |
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: {{ .Release.Name }}
+    spec:
+      maxUnavailable: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/instance: {{ .Release.Name }}

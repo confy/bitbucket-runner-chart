@@ -1,0 +1,77 @@
+bitbucket:
+  # Slug or UUID
+  workspace: ""
+  credentials:
+    # A Secret you create in the release namespace
+    secretName: ""
+    # Set the first two for OAuth, or the last two for an API token
+    keys: {}
+      # BITBUCKET_CLIENT_ID: clientId
+      # BITBUCKET_CLIENT_SECRET: clientSecret
+      # ATLASSIAN_EMAIL: email
+      # ATLASSIAN_API_TOKEN: token
+
+# A pool can also override shared, runner, dind, pod and statefulSet
+pools: {}
+  # docker:
+  #   replicas: 2
+  #   labels: [self.hosted, linux, my.pool]
+
+# Defaults to the release namespace. It has to exist and allow privileged pods.
+runnerNamespace: ""
+
+# Any `container` or `spec` below takes the same fields Kubernetes does. Lists are added to what
+# the chart sets, and everything else replaces it.
+
+# Applies to both the runner and dind containers
+shared:
+  # Shell script to run when the container starts
+  setup: ""
+  container: {}
+
+runner:
+  # Runs after shared.setup
+  setup: ""
+  container:
+    image: docker-public.packages.atlassian.com/sox/atlassian/bitbucket-pipelines-runner:8.0.0
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+
+dind:
+  # Runs after shared.setup and before dockerd
+  setup: ""
+  dockerdArgs: []
+  # Remove unused images when /var/lib/docker gets bigger than this. 0 turns it off.
+  pruneAboveGiB: 0
+  # Volume source for /var/lib/docker. Defaults to an emptyDir.
+  storage: {}
+  container:
+    image: docker:29.10.2-dind
+    # Builds count against these. A memory limit here kills dockerd along with the build.
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+
+pod:
+  labels: {}
+  annotations: {}
+  spec:
+    # How long a stopping pod waits for its step to finish
+    terminationGracePeriodSeconds: 7200
+
+statefulSet:
+  spec:
+    # RollingUpdate replaces runners one at a time
+    updateStrategy: {type: OnDelete}
+
+registration:
+  schedule: "*/5 * * * *"
+  container:
+    image: python:3.14-alpine
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  pod:
+    spec: {}
+
+# YAML, or strings if you need Helm templates in them
+extraManifests: []

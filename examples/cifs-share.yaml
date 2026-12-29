@@ -1,0 +1,43 @@
+# Mounts an SMB share at /mnt/cache. Both images need mount.cifs, and the smb-credentials Secret
+# needs `username` and `password`.
+bitbucket:
+  workspace: my-workspace
+  credentials:
+    secretName: bitbucket-oauth
+    keys:
+      BITBUCKET_CLIENT_ID: clientId
+      BITBUCKET_CLIENT_SECRET: clientSecret
+
+pools:
+  docker:
+    replicas: 4
+    labels: [self.hosted, linux, docker.large]
+  small:
+    replicas: 2
+    labels: [self.hosted, linux, docker.small]
+    dind:
+      container:
+        resources:
+          limits: {cpu: "2"}
+
+shared:
+  setup: |
+    mkdir -p /mnt/cache
+    mount -t cifs //files.example.com/cache /mnt/cache \
+      -o "username=$username,password=$password,vers=3.0,uid=1000,gid=1000"
+  container:
+    envFrom:
+      - secretRef: {name: smb-credentials}
+
+runner:
+  container:
+    image: registry.example.com/bitbucket-runner-cifs:8.0.0
+    securityContext: {privileged: true}
+
+dind:
+  dockerdArgs: [--mtu=1450]
+  pruneAboveGiB: 40
+  storage:
+    emptyDir: {sizeLimit: 80Gi}
+  container:
+    image: registry.example.com/dind-cifs:29.10.2

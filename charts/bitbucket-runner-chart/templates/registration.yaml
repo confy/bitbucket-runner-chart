@@ -1,0 +1,116 @@
+{{- $name := include "pool.name" . }}
+{{- $runnerNamespace := include "pool.runnerNamespace" . }}
+{{- $pools := dict }}
+{{- range $pool, $spec := .Values.pools }}
+{{- $labels := required (printf "pools.%s.labels is required" $pool) $spec.labels }}
+{{- $_ := set $pools (printf "%s-%s" $name $pool) (dict "replicas" (int $spec.replicas) "labels" $labels) }}
+{{- end }}
+{{- $config := dict
+  "workspace" (required "bitbucket.workspace is required" .Values.bitbucket.workspace)
+  "namespace" $runnerNamespace
+  "secret" (printf "%s-credentials" $name)
+  "pools" $pools }}
+{{- $podSpec := include "pool.registrationPodSpec" . | fromYaml }}
+{{- $container := include "pool.registrationContainer" . | fromYaml }}
+{{- include "pool.merge" (list $container .Values.registration.container) }}
+{{- include "pool.merge" (list $podSpec (dict "containers" (list $container)) .Values.registration.pod.spec) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-registration
+  labels: {{- include "pool.labels" . | nindent 4 }}
+data:
+  config.json: {{ $config | toJson | quote }}
+  register.py: |
+    {{- .Files.Get "files/register.py" | nindent 4 }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-credentials
+  namespace: {{ $runnerNamespace }}
+  labels: {{- include "pool.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-registration
+  labels: {{- include "pool.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-registration
+  namespace: {{ $runnerNamespace }}
+  labels: {{- include "pool.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $name }}-credentials]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-registration
+  namespace: {{ $runnerNamespace }}
+  labels: {{- include "pool.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-registration
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}-registration
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-registration
+  labels: {{- include "pool.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.registration.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels: {{- include "pool.labels" . | nindent 12 }}
+        spec: {{- toYaml $podSpec | nindent 10 }}
+
+{{- define "pool.registrationContainer" -}}
+name: register
+command: [python3, /app/register.py, /app/config.json]
+env:
+  {{- range $env, $key := required "bitbucket.credentials.keys is required" .Values.bitbucket.credentials.keys }}
+  - name: {{ $env }}
+    valueFrom:
+      secretKeyRef:
+        name: {{ required "bitbucket.credentials.secretName is required" $.Values.bitbucket.credentials.secretName }}
+        key: {{ $key }}
+  {{- end }}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+volumeMounts:
+  - {name: app, mountPath: /app}
+{{- end }}
+
+{{- define "pool.registrationPodSpec" -}}
+restartPolicy: Never
+serviceAccountName: {{ include "pool.name" . }}-registration
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  seccompProfile: {type: RuntimeDefault}
+volumes:
+  - name: app
+    configMap:
+      name: {{ include "pool.name" . }}-registration
+{{- end }}

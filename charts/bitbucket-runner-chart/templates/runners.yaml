@@ -1,0 +1,60 @@
+{{- $name := include "pool.name" . }}
+{{- $namespace := include "pool.runnerNamespace" . }}
+{{- range $pool, $spec := .Values.pools }}
+{{- $fullName := printf "%s-%s" $name $pool }}
+{{- $v := deepCopy (pick $.Values "shared" "runner" "dind" "pod" "statefulSet") }}
+{{- include "pool.merge" (list $v (pick $spec "shared" "runner" "dind" "pod" "statefulSet")) }}
+{{- $storage := dig "dind" "storage" $.Values.dind.storage $spec | default (dict "emptyDir" dict) }}
+
+{{- $runner := include "pool.runnerContainer" . | fromYaml }}
+{{- include "pool.merge" (list $runner $v.shared.container $v.runner.container) }}
+{{- $dind := include "pool.dindContainer" . | fromYaml }}
+{{- $_ := set $dind "args" $v.dind.dockerdArgs }}
+{{- $_ := set $dind "env" (list (dict "name" "PRUNE_ABOVE_GIB" "value" (toString $v.dind.pruneAboveGiB))) }}
+{{- include "pool.merge" (list $dind $v.shared.container $v.dind.container) }}
+
+{{- $podSpec := include "pool.podSpec" (dict "name" $name "fullName" $fullName) | fromYaml }}
+{{- $containers := dict
+  "volumes" (list (merge (dict "name" "docker-data") $storage))
+  "initContainers" (list $dind)
+  "containers" (list $runner) }}
+{{- include "pool.merge" (list $podSpec $containers $v.pod.spec) }}
+
+{{- $scripts := dict
+  "shared-setup.sh" $v.shared.setup
+  "runner-setup.sh" $v.runner.setup
+  "runner-start.sh" ($.Files.Get "files/runner-start.sh")
+  "runner-drain.sh" ($.Files.Get "files/runner-drain.sh")
+  "dind-setup.sh" $v.dind.setup
+  "dind-start.sh" ($.Files.Get "files/dind-start.sh") }}
+
+{{- $podLabels := include "pool.labels" $ | fromYaml }}
+{{- $_ := set $podLabels "runner-pool" $pool }}
+{{- $setSpec := dict
+  "serviceName" $fullName
+  "replicas" (int $spec.replicas)
+  "podManagementPolicy" "Parallel"
+  "selector" (dict "matchLabels" $podLabels)
+  "template" (dict
+    "metadata" (dict
+      "labels" (merge (dict) $podLabels $v.pod.labels)
+      "annotations" (merge (dict "checksum/scripts" ($scripts | toJson | sha256sum)) $v.pod.annotations))
+    "spec" $podSpec) }}
+{{- include "pool.merge" (list $setSpec $v.statefulSet.spec) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ $namespace }}
+  labels: {{- include "pool.labels" $ | nindent 4 }}
+data: {{- toYaml $scripts | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ $namespace }}
+  labels: {{- include "pool.labels" $ | nindent 4 }}
+spec: {{- toYaml $setSpec | nindent 2 }}
+{{- end }}
