@@ -3,6 +3,7 @@
 Helm chart for self-hosted [Bitbucket Pipelines runners](https://support.atlassian.com/bitbucket-cloud/docs/runners/) on Kubernetes. Pick how many runners you want and their labels, and it registers them with Bitbucket and runs them.
 
 - A stopping pod waits for its step to finish, so upgrades and node drains don't kill builds
+- A runner deleted in Bitbucket is registered again, and its pod restarts to use it
 - Build containers count against their pod's requests, limits and metrics (needs cgroup v2)
 - You can set any Kubernetes field, for every pool or just one
 
