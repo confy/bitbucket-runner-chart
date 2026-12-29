@@ -1,0 +1,22 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":maintainLockFilesMonthly"],
+  "ignorePaths": ["examples/**"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "appVersion is the runner's version",
+      "managerFilePatterns": ["/(^|/)Chart\\.yaml$/"],
+      "matchStrings": ["appVersion: (?<currentValue>\\S+)"],
+      "depNameTemplate": "docker-public.packages.atlassian.com/sox/atlassian/bitbucket-pipelines-runner",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Images that CI runs with docker run",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.yml$/"],
+      "matchStrings": ["docker run .*?(?<depName>ghcr\\.io/[^:\\s]+):(?<currentValue>\\S+)"],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}
